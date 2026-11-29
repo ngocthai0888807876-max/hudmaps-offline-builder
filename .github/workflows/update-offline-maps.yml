@@ -27,7 +27,9 @@ concurrency:
 
 env:
   BUCKET: hudmaps-offline
-  PBF_URLS: "https://download.geofabrik.de/asia/vietnam-latest.osm.pbf"
+  GEOFABRIK_URL: https://download.geofabrik.de/asia/vietnam-latest.osm.pbf
+  # Geofabrik hay chan may chu dam may (GitHub) -> du phong Movisda (trich xuat OSM Viet Nam hang ngay, mien phi)
+  MOVISDA_URL: https://osm.download.movisda.io/admin/VN-latest.osm.pbf
   GEOJSON_URL: https://raw.githubusercontent.com/thanglequoc/vietnamese-provinces-database/master/dataset-generation-scripts/resources/gis/geojson_11Mar2026.zip
   PLANETILER_URL: https://github.com/onthegomap/planetiler/releases/latest/download/planetiler.jar
   VALHALLA_IMAGE: ghcr.io/valhalla/valhalla-scripted:latest
@@ -58,16 +60,24 @@ jobs:
           export R2_ENDPOINT="https://${acct}.r2.cloudflarestorage.com"
           echo "R2_ENDPOINT=${R2_ENDPOINT}" >> "$GITHUB_ENV"
           aws s3 ls "s3://${BUCKET}/provinces/" --endpoint-url "$R2_ENDPOINT" > /dev/null
-          # Lay MD5 tu Geofabrik (thu lai nhieu lan neu mang loi)
-          md5=""; pbf_url=""
-          for u in $PBF_URLS; do
-            m=$(curl -fsSL --retry 10 --retry-all-errors --retry-delay 30 --max-time 600 "${u}.md5" 2>/dev/null | awk '{print $1}' || true)
-            if [[ "$m" =~ ^[0-9a-f]{32}$ ]]; then md5="$m"; pbf_url="$u"; break; fi
-            echo "::warning::Khong lay duoc MD5 tu $u, thu nguon khac"
-          done
-          [ -n "$md5" ] || { echo "::error::Khong ket noi duoc nguon OSM nao"; exit 1; }
-          echo "Nguon OSM: $pbf_url"
+          # Phien ban du lieu OSM: Geofabrik (MD5) neu ket noi duoc, khong thi Movisda (ETag + kich thuoc)
+          md5=""; pbf_url=""; expect_md5=""; expect_size=""
+          m=$(curl -fsSL --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 60 "${GEOFABRIK_URL}.md5" 2>/dev/null | awk '{print $1}' || true)
+          if [[ "$m" =~ ^[0-9a-f]{32}$ ]]; then
+            md5="$m"; expect_md5="$m"; pbf_url="$GEOFABRIK_URL"
+          else
+            echo "::warning::Geofabrik khong ket noi duoc tu GitHub, dung Movisda"
+            hdr=$(curl -fsSIL --retry 3 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 60 "$MOVISDA_URL" | tr -d '\r')
+            etag=$(printf '%s\n' "$hdr" | awk -F': ' 'tolower($1)=="etag"{v=$2} END{print v}' | tr -d '"')
+            expect_size=$(printf '%s\n' "$hdr" | awk -F': ' 'tolower($1)=="content-length"{v=$2} END{print v}')
+            [ -n "$etag" ] && [ -n "$expect_size" ] || { echo "::error::Khong ket noi duoc nguon OSM nao"; exit 1; }
+            md5=$(printf 'movisda-%s-%s' "$etag" "$expect_size" | md5sum | awk '{print $1}')
+            pbf_url="$MOVISDA_URL"
+          fi
+          echo "Nguon OSM: $pbf_url | phien ban: $md5"
           echo "pbf_url=$pbf_url" >> "$GITHUB_OUTPUT"
+          echo "expect_md5=$expect_md5" >> "$GITHUB_OUTPUT"
+          echo "expect_size=$expect_size" >> "$GITHUB_OUTPUT"
           last_map=$(jq -r '.mapMd5 // ""' state/last.json 2>/dev/null || echo "")
           last_route=$(jq -r '.routingMd5 // ""' state/last.json 2>/dev/null || echo "")
           force="${{ github.event.inputs.force || 'false' }}"
@@ -88,7 +98,14 @@ jobs:
           sudo mkdir -p "$W" && sudo chown -R "$USER" "$W"
           df -h / /mnt
           curl -fL --retry 8 --retry-all-errors --retry-delay 20 -sS -o "$W/vietnam-latest.osm.pbf" "${{ steps.check.outputs.pbf_url }}"
-          echo "${{ steps.check.outputs.md5 }}  $W/vietnam-latest.osm.pbf" | md5sum -c -
+          if [ -n "${{ steps.check.outputs.expect_md5 }}" ]; then
+            echo "${{ steps.check.outputs.expect_md5 }}  $W/vietnam-latest.osm.pbf" | md5sum -c -
+          else
+            size=$(stat -c %s "$W/vietnam-latest.osm.pbf")
+            [ "$size" = "${{ steps.check.outputs.expect_size }}" ] || { echo "::error::File OSM tai ve sai kich thuoc ($size)"; exit 1; }
+            [ "$size" -gt 200000000 ] || { echo "::error::File OSM qua nho ($size)"; exit 1; }
+          fi
+          ls -la "$W/vietnam-latest.osm.pbf"
 
       # ===================== A. BAN DO OFFLINE 34 TINH =====================
       - uses: actions/setup-java@v4
