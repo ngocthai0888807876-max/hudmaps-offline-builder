@@ -1,4 +1,8 @@
 {
-  "lastRunAt": "2026-11-29T11:12:04Z",
-  "lastRunStatus": "cancelled"
+  "lastRunAt": "2026-11-29T11:25:15Z",
+  "lastRunStatus": "success",
+  "routingMd5": "71d560aa2fc71e87908af6272b571be6",
+  "routingUpdatedAt": "2026-11-29T11:25:15Z",
+  "routingTiles": 734,
+  "routingParts": 5
 }
