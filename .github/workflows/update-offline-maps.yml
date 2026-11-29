@@ -17,6 +17,11 @@ on:
         type: choice
         options: [all, map, routing]
         default: all
+      source:
+        description: "Nguon OSM (auto = Geofabrik -> Movisda -> ban da gui len R2)"
+        type: choice
+        options: [auto, r2, movisda, geofabrik]
+        default: auto
 
 permissions:
   contents: write
@@ -60,20 +65,37 @@ jobs:
           export R2_ENDPOINT="https://${acct}.r2.cloudflarestorage.com"
           echo "R2_ENDPOINT=${R2_ENDPOINT}" >> "$GITHUB_ENV"
           aws s3 ls "s3://${BUCKET}/provinces/" --endpoint-url "$R2_ENDPOINT" > /dev/null
-          # Phien ban du lieu OSM: Geofabrik (MD5) neu ket noi duoc, khong thi Movisda (ETag + kich thuoc)
+          # Chon nguon OSM: Geofabrik (MD5) -> Movisda (ETag + kich thuoc) -> ban da gui len R2 (osm/)
+          src="${{ github.event.inputs.source || 'auto' }}"
           md5=""; pbf_url=""; expect_md5=""; expect_size=""
-          m=$(curl -fsSL --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 60 "${GEOFABRIK_URL}.md5" 2>/dev/null | awk '{print $1}' || true)
-          if [[ "$m" =~ ^[0-9a-f]{32}$ ]]; then
+          try_geofabrik() {
+            local m
+            m=$(curl -fsSL --retry 2 --retry-all-errors --retry-delay 10 --connect-timeout 20 --max-time 60 "${GEOFABRIK_URL}.md5" 2>/dev/null | awk '{print $1}' || true)
+            [[ "$m" =~ ^[0-9a-f]{32}$ ]] || return 1
             md5="$m"; expect_md5="$m"; pbf_url="$GEOFABRIK_URL"
-          else
-            echo "::warning::Geofabrik khong ket noi duoc tu GitHub, dung Movisda"
-            hdr=$(curl -fsSIL --retry 3 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 60 "$MOVISDA_URL" | tr -d '\r')
+          }
+          try_movisda() {
+            local hdr etag
+            hdr=$(curl -fsSIL --retry 3 --retry-all-errors --retry-delay 15 --connect-timeout 20 --max-time 60 "$MOVISDA_URL" 2>/dev/null | tr -d '\r' || true)
             etag=$(printf '%s\n' "$hdr" | awk -F': ' 'tolower($1)=="etag"{v=$2} END{print v}' | tr -d '"')
             expect_size=$(printf '%s\n' "$hdr" | awk -F': ' 'tolower($1)=="content-length"{v=$2} END{print v}')
-            [ -n "$etag" ] && [ -n "$expect_size" ] || { echo "::error::Khong ket noi duoc nguon OSM nao"; exit 1; }
+            [ -n "$etag" ] && [ -n "$expect_size" ] || { expect_size=""; return 1; }
             md5=$(printf 'movisda-%s-%s' "$etag" "$expect_size" | md5sum | awk '{print $1}')
             pbf_url="$MOVISDA_URL"
-          fi
+          }
+          try_r2() {
+            local m
+            m=$(aws s3 cp "s3://${BUCKET}/osm/vietnam-latest.osm.pbf.md5" - --endpoint-url "$R2_ENDPOINT" 2>/dev/null | awk '{print $1}' || true)
+            [[ "$m" =~ ^[0-9a-f]{32}$ ]] || return 1
+            md5="$m"; expect_md5="$m"; pbf_url="r2"
+          }
+          case "$src" in
+            r2) try_r2 || true ;;
+            movisda) try_movisda || true ;;
+            geofabrik) try_geofabrik || true ;;
+            *) try_geofabrik || { echo "::warning::Geofabrik chan GitHub, thu Movisda"; try_movisda; } || { echo "::warning::Movisda loi, dung ban OSM tren R2"; try_r2; } || true ;;
+          esac
+          [ -n "$md5" ] || { echo "::error::Khong lay duoc du lieu OSM tu nguon nao ($src)"; exit 1; }
           echo "Nguon OSM: $pbf_url | phien ban: $md5"
           echo "pbf_url=$pbf_url" >> "$GITHUB_OUTPUT"
           echo "expect_md5=$expect_md5" >> "$GITHUB_OUTPUT"
@@ -97,7 +119,20 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
           sudo mkdir -p "$W" && sudo chown -R "$USER" "$W"
           df -h / /mnt
-          curl -fL --retry 8 --retry-all-errors --retry-delay 20 -sS -o "$W/vietnam-latest.osm.pbf" "${{ steps.check.outputs.pbf_url }}"
+          PBF_URL="${{ steps.check.outputs.pbf_url }}"
+          if [ "$PBF_URL" = "r2" ]; then
+            aws s3 ls "s3://${BUCKET}/osm/" --endpoint-url "$R2_ENDPOINT" | awk '{print $4}' | grep -E '^vietnam-latest\.osm\.pbf\.part[0-9]+$' | sort -V > "$W/osm_parts.txt"
+            [ -s "$W/osm_parts.txt" ] || { echo "::error::Khong co file OSM tren R2"; exit 1; }
+            : > "$W/vietnam-latest.osm.pbf"
+            while read -r part; do
+              aws s3 cp "s3://${BUCKET}/osm/$part" "$W/$part" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+              cat "$W/$part" >> "$W/vietnam-latest.osm.pbf"; rm -f "$W/$part"
+            done < "$W/osm_parts.txt"
+          else
+            # Toc do < 20 KB/s qua 2 phut = coi nhu treo -> huy va thu lai (tranh cho vo han)
+            curl -fL --retry 8 --retry-all-errors --retry-delay 20 --connect-timeout 30 \
+              --speed-limit 20000 --speed-time 120 --max-time 5400 -sS -o "$W/vietnam-latest.osm.pbf" "$PBF_URL"
+          fi
           if [ -n "${{ steps.check.outputs.expect_md5 }}" ]; then
             echo "${{ steps.check.outputs.expect_md5 }}  $W/vietnam-latest.osm.pbf" | md5sum -c -
           else
