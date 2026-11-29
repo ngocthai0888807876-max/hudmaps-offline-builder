@@ -1,8 +1,10 @@
 {
-  "lastRunAt": "2026-11-29T11:25:15Z",
+  "lastRunAt": "2026-11-29T12:05:51Z",
   "lastRunStatus": "success",
   "routingMd5": "71d560aa2fc71e87908af6272b571be6",
   "routingUpdatedAt": "2026-11-29T11:25:15Z",
   "routingTiles": 734,
-  "routingParts": 5
+  "routingParts": 5,
+  "mapMd5": "71d560aa2fc71e87908af6272b571be6",
+  "mapUpdatedAt": "2026-11-29T12:05:51Z"
 }
