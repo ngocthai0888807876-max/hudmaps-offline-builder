@@ -27,6 +27,7 @@ jobs:
       - name: Tai OSM va planetiler
         run: |
           set -euo pipefail
+          curl() { command curl --retry-all-errors --retry-delay 20 "$@"; }
           curl -L --fail --retry 3 -o vn.osm.pbf https://download.geofabrik.de/asia/vietnam-latest.osm.pbf
           test "$(stat -c%s vn.osm.pbf)" -gt 200000000
           curl -L --fail --retry 3 -o planetiler.jar https://github.com/onthegomap/planetiler/releases/latest/download/planetiler.jar
@@ -43,5 +44,6 @@ jobs:
           set -euo pipefail
           ACC=$(echo "$R2_ACCOUNT_ID" | grep -oE '[0-9a-f]{32}' | head -1)
           echo "ACC length: ${#ACC}"; echo "KEY length: ${#AWS_ACCESS_KEY_ID} SECRET length: ${#AWS_SECRET_ACCESS_KEY}"
+          aws configure set default.s3.preferred_transfer_client classic
           aws s3 cp buildings.pmtiles s3://hudgps-map-data/vietnam-buildings.pmtiles --endpoint-url "https://${ACC}.r2.cloudflarestorage.com" --content-type application/octet-stream --cache-control "public, max-age=300"
           echo "Upload xong"
