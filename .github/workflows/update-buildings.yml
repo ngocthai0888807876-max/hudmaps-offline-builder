@@ -39,7 +39,9 @@ jobs:
           test "$SZ" -gt 30000000
       - name: Upload len R2
         run: |
+        
           set -euo pipefail
           ACC=$(echo "$R2_ACCOUNT_ID" | grep -oE '[0-9a-f]{32}' | head -1)
+          echo "ACC length: ${#ACC}"; echo "KEY length: ${#AWS_ACCESS_KEY_ID} SECRET length: ${#AWS_SECRET_ACCESS_KEY}"
           aws s3 cp buildings.pmtiles s3://hudgps-map-data/vietnam-buildings.pmtiles --endpoint-url "https://${ACC}.r2.cloudflarestorage.com" --content-type application/octet-stream --cache-control "public, max-age=300"
           echo "Upload xong"
