@@ -1,0 +1,45 @@
+name: Cap nhat toa nha online
+# Moi tuan: dung lai vietnam-buildings.pmtiles (toa nha 3D ban do online) tu OSM moi nhat va dua len R2 hudgps-map-data.
+# Chi upload khi file dung ra hop le; loi thi R2 giu ban cu.
+on:
+  schedule:
+    - cron: '0 20 * * 6'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: buildings
+  cancel-in-progress: false
+jobs:
+  buildings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Tai OSM va planetiler
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 -o vn.osm.pbf https://download.geofabrik.de/asia/vietnam-latest.osm.pbf
+          test "$(stat -c%s vn.osm.pbf)" -gt 200000000
+          curl -L --fail --retry 3 -o planetiler.jar https://github.com/onthegomap/planetiler/releases/latest/download/planetiler.jar
+      - name: Dung file toa nha
+        run: |
+          set -euo pipefail
+          java -Xmx6g -jar planetiler.jar --osm-path=vn.osm.pbf --output=buildings.pmtiles --maxzoom=16 --only-layers=building --download --force --nodemap-type=sparsearray
+          SZ=$(stat -c%s buildings.pmtiles)
+          echo "buildings.pmtiles $SZ bytes"
+          test "$SZ" -gt 30000000
+      - name: Upload len R2
+        run: |
+          set -euo pipefail
+          ACC=$(echo "$R2_ACCOUNT_ID" | grep -oE '[0-9a-f]{32}' | head -1)
+          aws s3 cp buildings.pmtiles s3://hudgps-map-data/vietnam-buildings.pmtiles --endpoint-url "https://${ACC}.r2.cloudflarestorage.com" --content-type application/octet-stream --cache-control "public, max-age=300"
+          echo "Upload xong"
