@@ -147,7 +147,7 @@ jobs:
         if: steps.check.outputs.map == 'true'
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "25"
 
       - uses: actions/setup-python@v5
         if: steps.check.outputs.map == 'true' || steps.check.outputs.route == 'true'
