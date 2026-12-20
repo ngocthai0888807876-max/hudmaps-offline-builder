@@ -5,7 +5,7 @@ name: Cap nhat ban do offline
 
 on:
   schedule:
-    - cron: "0 19 * * 6"
+    - cron: 0 1 1 * *
   workflow_dispatch:
     inputs:
       force:
