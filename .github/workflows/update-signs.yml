@@ -1,0 +1,69 @@
+name: Cap nhat du lieu bien bao OSM
+# Moi thang: tao o du lieu bien bao / den / camera / tram thu phi / truong hoc + duong (way) tu OSM Viet Nam
+# va dua len R2 hudmaps-offline/signs/v1/. Worker hudmaps-core dung cac o nay khi moi may chu Overpass deu loi,
+# nen app van co canh bao bien bao ma khong phu thuoc Overpass.
+on:
+  schedule:
+    - cron: 0 3 2 * *
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: osm-signs
+  cancel-in-progress: false
+env:
+  BUCKET: hudmaps-offline
+  PREFIX: signs/v1
+  GEOFABRIK_URL: https://download.geofabrik.de/asia/vietnam-latest.osm.pbf
+  MOVISDA_URL: https://osm.download.movisda.io/admin/VN-latest.osm.pbf
+  W: /mnt/work
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  R2_ACCOUNT_RAW: ${{ secrets.R2_ACCOUNT_ID }}
+jobs:
+  signs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tai OSM Viet Nam
+        run: |
+          set -euo pipefail
+          acct=$(printf '%s' "$R2_ACCOUNT_RAW" | tr -d '[:space:]' | sed -E 's#^https?://##; s#\.r2\.cloudflarestorage\.com.*$##; s#/.*$##')
+          [[ "$acct" =~ ^[0-9a-f]{32}$ ]] || { echo "::error::R2_ACCOUNT_ID khong hop le"; exit 1; }
+          echo "R2_ENDPOINT=https://${acct}.r2.cloudflarestorage.com" >> "$GITHUB_ENV"
+          export R2_ENDPOINT="https://${acct}.r2.cloudflarestorage.com"
+          sudo mkdir -p "$W" && sudo chown -R "$USER" "$W"
+          P="$W/vietnam-latest.osm.pbf"
+          dl() { curl -fL --retry 6 --retry-all-errors --retry-delay 20 --connect-timeout 30 --speed-limit 20000 --speed-time 120 --max-time 3600 -sS -o "$P" "$1"; }
+          if dl "$GEOFABRIK_URL"; then echo "Nguon: Geofabrik"
+          elif dl "$MOVISDA_URL"; then echo "Nguon: Movisda"
+          else
+            echo "Nguon: ban OSM tren R2"
+            : > "$P"
+            aws s3 ls "s3://${BUCKET}/osm/" --endpoint-url "$R2_ENDPOINT" | awk '{print $4}' | grep -E '^vietnam-latest\.osm\.pbf\.part[0-9]+$' | sort -V | while read -r part; do
+              aws s3 cp "s3://${BUCKET}/osm/$part" - --endpoint-url "$R2_ENDPOINT" --only-show-errors >> "$P"
+            done
+          fi
+          size=$(stat -c %s "$P"); echo "OSM: $size bytes"
+          [ "$size" -gt 200000000 ] || { echo "::error::File OSM qua nho"; exit 1; }
+      - name: Tao o du lieu bien bao
+        run: |
+          set -euo pipefail
+          pip install --quiet osmium
+          rm -rf "$W/signs"
+          python tools/build_osm_signs.py "$W/vietnam-latest.osm.pbf" "$W/signs"
+          du -sh "$W/signs"
+      - name: Upload len R2
+        run: |
+          set -euo pipefail
+          aws configure set default.s3.max_concurrent_requests 64
+          aws s3 sync "$W/signs/" "s3://${BUCKET}/${PREFIX}/" --endpoint-url "$R2_ENDPOINT" \
+            --exclude "meta.json" --content-type application/gzip --delete --only-show-errors
+          jq --arg at "$(date -u +%FT%TZ)" '.updatedAt=$at' "$W/signs/meta.json" > "$W/meta.json"
+          aws s3 cp "$W/meta.json" "s3://${BUCKET}/${PREFIX}/meta.json" --endpoint-url "$R2_ENDPOINT" --content-type application/json
+          cat "$W/meta.json"
