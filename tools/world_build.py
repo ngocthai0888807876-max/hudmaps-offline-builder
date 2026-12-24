@@ -115,6 +115,17 @@ def cmd_boundaries(a):
         chosen, chosen_lvl = [({'name': a.country_name, 'name:en': a.country_name}, country)], '2'
         print('Khong co cap tinh phu hop -> ca nuoc la 1 goi')
 
+    # Cắt bỏ vùng biển đảo của Việt Nam (Hoàng Sa, Trường Sa) khỏi tỉnh nước khác: không đưa tên / dữ liệu nước khác vào đó.
+    excl = []
+    for part in (a.exclude or '').split(';'):
+        v = [float(x) for x in part.split(',') if x.strip()]
+        if len(v) == 4:
+            excl.append(box(*v))
+    if excl:
+        cut = unary_union(excl)
+        chosen = [(t, g.difference(cut)) for t, g in chosen]
+        print(f'Da cat {len(excl)} vung bien dao Viet Nam khoi ranh gioi tinh')
+
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     used = set()
@@ -426,6 +437,7 @@ def main():
     b = sub.add_parser('boundaries'); b.add_argument('--pbf', required=True); b.add_argument('--cc', required=True)
     b.add_argument('--iso', required=True); b.add_argument('--levels', default='4'); b.add_argument('--country-name', required=True)
     b.add_argument('--clip', action='store_true'); b.add_argument('--out', required=True)
+    b.add_argument('--exclude', default='')  # "minlon,minlat,maxlon,maxlat;..." vung cat bo (Hoang Sa, Truong Sa)
     s = sub.add_parser('split-map'); s.add_argument('--source', required=True); s.add_argument('--provinces', required=True); s.add_argument('--output', required=True)
     p = sub.add_parser('places'); p.add_argument('--source', required=True); p.add_argument('--provinces', required=True); p.add_argument('--output', required=True)
     r = sub.add_parser('split-routing'); r.add_argument('--tiles', required=True); r.add_argument('--provinces', required=True); r.add_argument('--output', required=True)
