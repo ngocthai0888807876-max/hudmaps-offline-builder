@@ -263,7 +263,7 @@ def cmd_split_map(a):
             for x, tms, blob in src.execute(q, (z, x0, x1, n - 1 - y1, n - 1 - y0)):
                 tb = tile_box(x, n - 1 - tms, z)
                 if z <= 5 or gp.intersects(tb):
-                    if excl is not None and excl.intersects(tb):
+                    if excl is not None and excl.intersects(tb.buffer((tb.bounds[2] - tb.bounds[0]) * 1.5)):  # ca phan dem mep o (ten tinh, thanh pho dem toi hon 1 o)
                         blob = strip_excluded(blob, x, n - 1 - tms, z, excl)
                     batch.append((z, x, tms, blob))
                     if len(batch) >= 2000:
