@@ -92,8 +92,17 @@ jobs:
           sudo mkdir -p "$W" && sudo chown -R "$USER" "$W"
           sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool > /dev/null
           pip install --quiet osmium shapely mapbox-vector-tile
-          for i in 1 2 3 4 5 6; do curl -fL --retry 5 --retry-all-errors --retry-delay 15 -sS -o "$W/src.osm.pbf" "https://download.geofabrik.de/${{ matrix.pbf }}-latest.osm.pbf" && break; echo "Geofabrik loi, thu lai sau 60 giay (lan $i)"; sleep 60; done
-          md5=$(curl -fsSL --retry 8 --retry-all-errors --retry-delay 15 "https://download.geofabrik.de/${{ matrix.pbf }}-latest.osm.pbf.md5" | awk '{print $1}')
+          # Geofabrik hay chan may GitHub -> neu loi thi lay ban sao cua openstreetmap.fr (cung du lieu OSM, cap nhat hang ngay)
+          GF="https://download.geofabrik.de/${{ matrix.pbf }}-latest.osm.pbf"
+          FR="https://download.openstreetmap.fr/extracts/$(dirname "${{ matrix.pbf }}")/$(basename "${{ matrix.pbf }}" | tr - _).osm.pbf"
+          ok=""
+          for i in 1 2 3 4 5 6; do
+            if curl -fL --retry 3 --retry-all-errors --retry-delay 15 -sS -o "$W/src.osm.pbf" "$GF"; then ok="$GF"; break; fi
+            if curl -fL --retry 3 --retry-all-errors --retry-delay 15 -sS -o "$W/src.osm.pbf" "$FR"; then ok="$FR"; echo "Dung ban sao openstreetmap.fr"; break; fi
+            echo "Chua tai duoc OSM, thu lai sau 60 giay (lan $i)"; sleep 60
+          done
+          [ -n "$ok" ]
+          md5=$(curl -fsSL --retry 8 --retry-all-errors --retry-delay 15 "$ok.md5" | awk '{print $1}')
           echo "$md5  $W/src.osm.pbf" | md5sum -c -
           ls -la "$W/src.osm.pbf"
 
