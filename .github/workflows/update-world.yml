@@ -64,7 +64,7 @@ jobs:
         id: go
         run: |
           only="${{ github.event.inputs.only || '' }}"
-          if [ -n "$only" ] && [ "$only" != "${{ matrix.cc }}" ]; then echo "run=false" >> "$GITHUB_OUTPUT"; else echo "run=true" >> "$GITHUB_OUTPUT"; fi
+          if [ -z "$only" ] || [[ ",${only// /}," == *",${{ matrix.cc }},"* ]]; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi  # only: 1 hoac nhieu nuoc, cach nhau dau phay (vd. cn,ph)
 
       - uses: actions/checkout@v4
         if: steps.go.outputs.run == 'true'
