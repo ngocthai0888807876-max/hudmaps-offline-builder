@@ -1,7 +1,7 @@
 # HUD MAPS - Du lieu offline NUOC NGOAI theo tung tinh (ban do + toa nha, quan xa/dia diem, dinh tuyen).
 # Du lieu Viet Nam KHONG nam o day (update-offline-maps.yml giu nguyen).
 # 3 thang 1 lan: 04:00 UTC ngay 3 thang 1, 4, 7, 10 (sau ban Viet Nam ngay 1). Bam "Run workflow" de chay tay.
-# Moi nuoc 1 job, chay lan luot. Truoc khi upload kiem tra tong dung luong R2 < 9,5 GB (muc mien phi 10 GB):
+# Moi nuoc 1 job, chay lan luot. Truoc khi upload kiem tra tong dung luong R2 < LIMIT_BYTES (50 GB, anh duyet):
 # nuoc nao lam vuot muc thi BO QUA, R2 giu nguyen ban cu.
 name: Cap nhat ban do offline nuoc ngoai
 
@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: "Chi chay 1 nuoc (ma 2 chu: la kh th ph lv gr sa). De trong = tat ca"
+        description: "Chi chay 1 nuoc (ma 2 chu: la kh th ph lv gr sa cn mm my sg bn tl tw kr). De trong = tat ca"
         type: string
         default: ""
 
@@ -27,7 +27,7 @@ env:
   PLANETILER_URL: https://github.com/onthegomap/planetiler/releases/latest/download/planetiler.jar
   VALHALLA_IMAGE: ghcr.io/valhalla/valhalla-scripted:latest
   BASE_URL: https://hudmaps-core.hudvietnam.workers.dev/api/world
-  LIMIT_BYTES: "21474836480"   # 20 GB (anh duyet tra phi R2 phan vuot 10 GB, 24/12/2026)
+  LIMIT_BYTES: "53687091200"   # 50 GB (anh duyet tra phi R2 phan vuot 10 GB, 24/12/2026)
   W: /mnt/work
   AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
   AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -43,13 +43,22 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - { cc: la, iso: LA, name: "Laos",         pbf: "asia/laos",         levels: "4",     clip: false }
-          - { cc: kh, iso: KH, name: "Cambodia",     pbf: "asia/cambodia",     levels: "4",     clip: false }
-          - { cc: th, iso: TH, name: "Thailand",     pbf: "asia/thailand",     levels: "4",     clip: false }
-          - { cc: ph, iso: PH, name: "Philippines",  pbf: "asia/philippines",  levels: "4",     clip: false }
-          - { cc: lv, iso: LV, name: "Latvia",       pbf: "europe/latvia",     levels: "5,6,4", clip: false }
-          - { cc: gr, iso: GR, name: "Greece",       pbf: "europe/greece",     levels: "5,4,6", clip: false }
-          - { cc: sa, iso: SA, name: "Saudi Arabia", pbf: "asia/gcc-states",   levels: "4",     clip: true }
+          # exclude: vung bien dao Viet Nam (Hoang Sa, Truong Sa) cat khoi tinh cua nuoc do
+          - { cc: la, iso: LA, name: "Laos",         pbf: "asia/laos",         levels: "4",     clip: false, exclude: "" }
+          - { cc: kh, iso: KH, name: "Cambodia",     pbf: "asia/cambodia",     levels: "4",     clip: false, exclude: "" }
+          - { cc: th, iso: TH, name: "Thailand",     pbf: "asia/thailand",     levels: "4",     clip: false, exclude: "" }
+          - { cc: ph, iso: PH, name: "Philippines",  pbf: "asia/philippines",  levels: "4",     clip: false, exclude: "109,3,117,12.5" }
+          - { cc: lv, iso: LV, name: "Latvia",       pbf: "europe/latvia",     levels: "5,6,4", clip: false, exclude: "" }
+          - { cc: gr, iso: GR, name: "Greece",       pbf: "europe/greece",     levels: "5,4,6", clip: false, exclude: "" }
+          - { cc: sa, iso: SA, name: "Saudi Arabia", pbf: "asia/gcc-states",   levels: "4",     clip: true,  exclude: "" }
+          - { cc: cn, iso: CN, name: "China",        pbf: "asia/china",        levels: "4",     clip: false, exclude: "105,3,121,18" }
+          - { cc: mm, iso: MM, name: "Myanmar",      pbf: "asia/myanmar",      levels: "4",     clip: false, exclude: "" }
+          - { cc: my, iso: MY, name: "Malaysia",     pbf: "asia/malaysia-singapore-brunei", levels: "4", clip: true, exclude: "109,6.8,116,12.5" }
+          - { cc: sg, iso: SG, name: "Singapore",    pbf: "asia/malaysia-singapore-brunei", levels: "6,5,4", clip: true, exclude: "" }
+          - { cc: bn, iso: BN, name: "Brunei",       pbf: "asia/malaysia-singapore-brunei", levels: "4", clip: true, exclude: "109,6.8,116,12.5" }
+          - { cc: tl, iso: TL, name: "Timor-Leste",  pbf: "asia/east-timor",   levels: "4",     clip: false, exclude: "" }
+          - { cc: tw, iso: TW, name: "Taiwan",       pbf: "asia/taiwan",       levels: "4",     clip: false, exclude: "109,3,117,12.5" }
+          - { cc: kr, iso: KR, name: "South Korea",  pbf: "asia/south-korea",  levels: "4",     clip: false, exclude: "" }
     steps:
       - name: Co chay nuoc nay khong
         id: go
@@ -94,7 +103,7 @@ jobs:
           set -euo pipefail
           osmium tags-filter "$W/src.osm.pbf" r/boundary=administrative -o "$W/bnd.osm.pbf" --overwrite
           python tools/world_build.py boundaries --pbf "$W/bnd.osm.pbf" --cc ${{ matrix.cc }} --iso ${{ matrix.iso }} \
-            --levels "${{ matrix.levels }}" --country-name "${{ matrix.name }}" ${{ matrix.clip && '--clip' || '' }} --out "$W/prov"
+            --levels "${{ matrix.levels }}" --country-name "${{ matrix.name }}" ${{ matrix.clip && '--clip' || '' }} --exclude "${{ matrix.exclude }}" --out "$W/prov"
           if [ "${{ matrix.clip }}" = "true" ]; then
             bb=$(jq -r '.bbox | map(tostring) | join(",")' "$W/prov/provinces.json")
             osmium extract -b "$bb" "$W/src.osm.pbf" -o "$W/clip.osm.pbf" --overwrite
@@ -156,7 +165,7 @@ jobs:
           after=$(( total - ${old:-0} + new ))
           echo "R2 hien tai: $((total/1048576)) MB | ban cu nuoc nay: $(( ${old:-0}/1048576 )) MB | ban moi: $((new/1048576)) MB | sau khi upload: $((after/1048576)) MB"
           if [ "$after" -gt "$LIMIT_BYTES" ]; then
-            echo "::warning::Bo qua ${{ matrix.name }}: vuot muc mien phi R2 (9,5 GB). R2 giu nguyen ban cu."
+            echo "::warning::Bo qua ${{ matrix.name }}: vuot gioi han R2 ($((LIMIT_BYTES/1073741824)) GB). R2 giu nguyen ban cu."
             exit 0
           fi
           cd "$W/out"
