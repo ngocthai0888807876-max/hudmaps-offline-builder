@@ -83,8 +83,8 @@ jobs:
           sudo mkdir -p "$W" && sudo chown -R "$USER" "$W"
           sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool > /dev/null
           pip install --quiet osmium shapely mapbox-vector-tile
-          curl -fL --retry 5 -sS -o "$W/src.osm.pbf" "https://download.geofabrik.de/${{ matrix.pbf }}-latest.osm.pbf"
-          md5=$(curl -fsSL "https://download.geofabrik.de/${{ matrix.pbf }}-latest.osm.pbf.md5" | awk '{print $1}')
+          for i in 1 2 3 4 5 6; do curl -fL --retry 5 --retry-all-errors --retry-delay 15 -sS -o "$W/src.osm.pbf" "https://download.geofabrik.de/${{ matrix.pbf }}-latest.osm.pbf" && break; echo "Geofabrik loi, thu lai sau 60 giay (lan $i)"; sleep 60; done
+          md5=$(curl -fsSL --retry 8 --retry-all-errors --retry-delay 15 "https://download.geofabrik.de/${{ matrix.pbf }}-latest.osm.pbf.md5" | awk '{print $1}')
           echo "$md5  $W/src.osm.pbf" | md5sum -c -
           ls -la "$W/src.osm.pbf"
 
