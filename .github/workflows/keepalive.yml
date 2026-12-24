@@ -1,0 +1,26 @@
+# Giu repo "co hoat dong": GitHub tu TAT lich chay cua repo cong khai sau 60 ngay khong co commit.
+# Ban do offline chi cap nhat 3 thang 1 lan, nen moi thang ghi 1 dong ngay gio vao state/keepalive.txt.
+name: Giu lich chay tu dong
+
+on:
+  schedule:
+    - cron: "17 2 15 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ghi ngay gio
+        run: |
+          mkdir -p state
+          date -u +%FT%TZ > state/keepalive.txt
+          git config user.name "hudmaps-bot"
+          git config user.email "hudmaps-bot@users.noreply.github.com"
+          git add state/keepalive.txt
+          git commit -m "Giu lich chay $(date -u +%F)" || exit 0
+          git push
