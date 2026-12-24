@@ -53,9 +53,9 @@ jobs:
           - { cc: sa, iso: SA, name: "Saudi Arabia", pbf: "asia/gcc-states",   levels: "4",     clip: true,  exclude: "" }
           - { cc: cn, iso: CN, name: "China",        pbf: "asia/china",        levels: "4",     clip: false, exclude: "105,3,121,18" }
           - { cc: mm, iso: MM, name: "Myanmar",      pbf: "asia/myanmar",      levels: "4",     clip: false, exclude: "" }
-          - { cc: my, iso: MY, name: "Malaysia",     pbf: "asia/malaysia-singapore-brunei", levels: "4", clip: true, exclude: "109,6.8,116,12.5" }
+          - { cc: my, iso: MY, name: "Malaysia",     pbf: "asia/malaysia-singapore-brunei", levels: "4", clip: true, exclude: "109,6.8,116,12.5;109,5.8,115,12.5" }
           - { cc: sg, iso: SG, name: "Singapore",    pbf: "asia/malaysia-singapore-brunei", levels: "6,5,4", clip: true, exclude: "" }
-          - { cc: bn, iso: BN, name: "Brunei",       pbf: "asia/malaysia-singapore-brunei", levels: "4", clip: true, exclude: "109,6.8,116,12.5" }
+          - { cc: bn, iso: BN, name: "Brunei",       pbf: "asia/malaysia-singapore-brunei", levels: "4", clip: true, exclude: "109,6.8,116,12.5;109,5.8,115,12.5" }
           - { cc: tl, iso: TL, name: "Timor-Leste",  pbf: "asia/east-timor",   levels: "4",     clip: false, exclude: "" }
           - { cc: tw, iso: TW, name: "Taiwan",       pbf: "asia/taiwan",       levels: "4",     clip: false, exclude: "109,3,117,12.5" }
           - { cc: kr, iso: KR, name: "South Korea",  pbf: "asia/south-korea",  levels: "4",     clip: false, exclude: "" }
