@@ -1,0 +1,202 @@
+# HUD MAPS - Du lieu offline NUOC NGOAI theo tung tinh (ban do + toa nha, quan xa/dia diem, dinh tuyen).
+# Du lieu Viet Nam KHONG nam o day (update-offline-maps.yml giu nguyen).
+# 3 thang 1 lan: 04:00 UTC ngay 3 thang 1, 4, 7, 10 (sau ban Viet Nam ngay 1). Bam "Run workflow" de chay tay.
+# Moi nuoc 1 job, chay lan luot. Truoc khi upload kiem tra tong dung luong R2 < 9,5 GB (muc mien phi 10 GB):
+# nuoc nao lam vuot muc thi BO QUA, R2 giu nguyen ban cu.
+name: Cap nhat ban do offline nuoc ngoai
+
+on:
+  schedule:
+    - cron: "0 4 3 1,4,7,10 *"
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Chi chay 1 nuoc (ma 2 chu: la kh th ph lv gr sa). De trong = tat ca"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: offline-world
+  cancel-in-progress: false
+
+env:
+  BUCKET: hudmaps-offline
+  PLANETILER_URL: https://github.com/onthegomap/planetiler/releases/latest/download/planetiler.jar
+  VALHALLA_IMAGE: ghcr.io/valhalla/valhalla-scripted:latest
+  BASE_URL: https://hudmaps-core.hudvietnam.workers.dev/api/world
+  LIMIT_BYTES: "10200547328"   # 9,5 GB
+  W: /mnt/work
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+
+jobs:
+  country:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - { cc: la, iso: LA, name: "Laos",         pbf: "asia/laos",         levels: "4",     clip: false }
+          - { cc: kh, iso: KH, name: "Cambodia",     pbf: "asia/cambodia",     levels: "4",     clip: false }
+          - { cc: th, iso: TH, name: "Thailand",     pbf: "asia/thailand",     levels: "4",     clip: false }
+          - { cc: ph, iso: PH, name: "Philippines",  pbf: "asia/philippines",  levels: "4",     clip: false }
+          - { cc: lv, iso: LV, name: "Latvia",       pbf: "europe/latvia",     levels: "5,6,4", clip: false }
+          - { cc: gr, iso: GR, name: "Greece",       pbf: "europe/greece",     levels: "5,4,6", clip: false }
+          - { cc: sa, iso: SA, name: "Saudi Arabia", pbf: "asia/gcc-states",   levels: "4",     clip: true }
+    steps:
+      - name: Co chay nuoc nay khong
+        id: go
+        run: |
+          only="${{ github.event.inputs.only || '' }}"
+          if [ -n "$only" ] && [ "$only" != "${{ matrix.cc }}" ]; then echo "run=false" >> "$GITHUB_OUTPUT"; else echo "run=true" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/checkout@v4
+        if: steps.go.outputs.run == 'true'
+
+      - uses: actions/setup-java@v4
+        if: steps.go.outputs.run == 'true'
+        with: { distribution: temurin, java-version: "21" }
+
+      - uses: actions/setup-python@v5
+        if: steps.go.outputs.run == 'true'
+        with: { python-version: "3.12" }
+
+      - name: Cache nguon Planetiler
+        if: steps.go.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: /mnt/work/planetiler/data/sources
+          key: planetiler-sources-v1
+
+      - name: Chuan bi va tai OSM
+        if: steps.go.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          sudo mkdir -p "$W" && sudo chown -R "$USER" "$W"
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool > /dev/null
+          pip install --quiet osmium shapely mapbox-vector-tile
+          curl -fL --retry 5 -sS -o "$W/src.osm.pbf" "https://download.geofabrik.de/${{ matrix.pbf }}-latest.osm.pbf"
+          md5=$(curl -fsSL "https://download.geofabrik.de/${{ matrix.pbf }}-latest.osm.pbf.md5" | awk '{print $1}')
+          echo "$md5  $W/src.osm.pbf" | md5sum -c -
+          ls -la "$W/src.osm.pbf"
+
+      - name: Ranh gioi tinh
+        if: steps.go.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          osmium tags-filter "$W/src.osm.pbf" r/boundary=administrative -o "$W/bnd.osm.pbf" --overwrite
+          python tools/world_build.py boundaries --pbf "$W/bnd.osm.pbf" --cc ${{ matrix.cc }} --iso ${{ matrix.iso }} \
+            --levels "${{ matrix.levels }}" --country-name "${{ matrix.name }}" ${{ matrix.clip && '--clip' || '' }} --out "$W/prov"
+          if [ "${{ matrix.clip }}" = "true" ]; then
+            bb=$(jq -r '.bbox | map(tostring) | join(",")' "$W/prov/provinces.json")
+            osmium extract -b "$bb" "$W/src.osm.pbf" -o "$W/clip.osm.pbf" --overwrite
+            mv "$W/clip.osm.pbf" "$W/src.osm.pbf"
+          fi
+
+      - name: Ban do + toa nha (Planetiler z0-14)
+        if: steps.go.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$W/planetiler" && cd "$W/planetiler"
+          curl -fL --retry 5 -sS -o planetiler.jar "$PLANETILER_URL"
+          java -Xmx12g -jar planetiler.jar --osm-path="$W/src.osm.pbf" --output="$W/country.mbtiles" \
+            --maxzoom=14 --download --force --nodemap-type=sparsearray --storage=mmap
+          ls -la "$W/country.mbtiles"
+
+      - name: Cat ban do va quan xa theo tinh
+        if: steps.go.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          python tools/world_build.py split-map --source "$W/country.mbtiles" --provinces "$W/prov" --output "$W/out"
+          python tools/world_build.py places --source "$W/country.mbtiles" --provinces "$W/prov" --output "$W/out"
+          rm -f "$W/country.mbtiles"
+
+      - name: Dinh tuyen Valhalla (duong lon ca nuoc + duong nho tung tinh)
+        if: steps.go.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          V="$W/valhalla"; rm -rf "$V"; mkdir -p "$V"
+          cp "$W/src.osm.pbf" "$V/"
+          chmod -R 777 "$V"
+          docker pull -q "$VALHALLA_IMAGE"
+          docker run --rm -v "$V:/custom_files" \
+            -e serve_tiles=False -e force_rebuild=True -e build_admins=True -e build_time_zones=True \
+            -e build_elevation=False -e build_tar=False -e use_tiles_ignore_pbf=False "$VALHALLA_IMAGE"
+          sudo chown -R "$USER" "$V"
+          count=$(find "$V/valhalla_tiles" -name '*.gph' | wc -l)
+          echo "So o do thi: $count"
+          [ "$count" -ge 5 ] || { echo "::error::Qua it o do thi"; exit 1; }
+          python tools/world_build.py split-routing --tiles "$V/valhalla_tiles" --provinces "$W/prov" --output "$W/out"
+          rm -rf "$V"
+
+      - name: Kiem tra dung luong R2 roi upload
+        if: steps.go.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          aws configure set default.s3.multipart_threshold 4GB
+          python tools/world_build.py meta --provinces "$W/prov" --output "$W/out" --base "$BASE_URL" --built-at "$(date -u +%FT%TZ)"
+          new=$(find "$W/out" -type f \( -name '*.mbtiles' -o -name '*.sqlite' -o -name '*.zip' -o -name 'meta.json' \) -printf '%s\n' | awk '{s+=$1} END {print s+0}')
+          total=0
+          for b in $(aws s3 ls --endpoint-url "$R2_ENDPOINT" 2>/dev/null | awk '{print $3}'); do
+            s=$(aws s3 ls "s3://$b" --recursive --summarize --endpoint-url "$R2_ENDPOINT" | awk '/Total Size/ {print $3}')
+            total=$((total + ${s:-0}))
+          done
+          if [ "$total" -eq 0 ]; then
+            total=$(aws s3 ls "s3://$BUCKET" --recursive --summarize --endpoint-url "$R2_ENDPOINT" | awk '/Total Size/ {print $3}')
+          fi
+          old=$(aws s3 ls "s3://$BUCKET/world/v1/${{ matrix.cc }}/" --recursive --summarize --endpoint-url "$R2_ENDPOINT" | awk '/Total Size/ {print $3}')
+          after=$(( total - ${old:-0} + new ))
+          echo "R2 hien tai: $((total/1048576)) MB | ban cu nuoc nay: $(( ${old:-0}/1048576 )) MB | ban moi: $((new/1048576)) MB | sau khi upload: $((after/1048576)) MB"
+          if [ "$after" -gt "$LIMIT_BYTES" ]; then
+            echo "::warning::Bo qua ${{ matrix.name }}: vuot muc mien phi R2 (9,5 GB). R2 giu nguyen ban cu."
+            exit 0
+          fi
+          cd "$W/out"
+          find . -type f \( -name '*.mbtiles' -o -name '*.sqlite' -o -name '*.zip' \) -printf '%P\n' | while read -r f; do
+            aws s3 cp "$f" "s3://$BUCKET/world/v1/${{ matrix.cc }}/$f" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          done
+          # meta.json cuoi cung: app chi thay ban moi khi moi file da len du
+          aws s3 cp meta.json "s3://$BUCKET/world/v1/${{ matrix.cc }}/meta.json" --content-type application/json \
+            --cache-control "max-age=600" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          # Xoa file cua tinh khong con trong ban moi
+          aws s3 ls "s3://$BUCKET/world/v1/${{ matrix.cc }}/" --recursive --endpoint-url "$R2_ENDPOINT" | awk '{print $4}' | while read -r key; do
+            rel="${key#world/v1/${{ matrix.cc }}/}"
+            [ -f "$rel" ] || aws s3 rm "s3://$BUCKET/$key" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          done
+          echo "OK ${{ matrix.name }}"
+
+  index:
+    needs: country
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tao danh sach nuoc (world/v1/index.json)
+        run: |
+          set -euo pipefail
+          mkdir -p m && cd m
+          for cc in $(aws s3 ls "s3://$BUCKET/world/v1/" --endpoint-url "$R2_ENDPOINT" | awk '/PRE/ {print $2}' | tr -d '/'); do
+            aws s3 cp "s3://$BUCKET/world/v1/$cc/meta.json" "$cc.json" --endpoint-url "$R2_ENDPOINT" --only-show-errors || true
+          done
+          python3 - <<'PY'
+          import glob, hashlib, json, os
+          out = []
+          for f in sorted(glob.glob('*.json')):
+              m = json.load(open(f, encoding='utf-8'))
+              raw = open(f, 'rb').read()
+              size = sum(p.get(k, {}).get('size', 0) for p in m['provinces'] for k in ('map', 'places', 'routing'))
+              out.append({'cc': m['cc'], 'iso': m['iso'], 'name': m['name'], 'bbox': m['bbox'], 'provinceCount': len(m['provinces']),
+                          'totalBytes': size + (m.get('core') or {}).get('size', 0), 'builtAt': m.get('builtAt', ''),
+                          'metaUrl': os.environ['BASE_URL'] + '/' + m['cc'] + '/meta.json', 'metaVersion': hashlib.md5(raw).hexdigest()})
+          json.dump({'schemaVersion': 1, 'countries': out}, open('/tmp/index.json', 'w', encoding='utf-8'), ensure_ascii=False)
+          print(len(out), 'nuoc')
+          PY
+          aws s3 cp /tmp/index.json "s3://$BUCKET/world/v1/index.json" --content-type application/json \
+            --cache-control "max-age=600" --endpoint-url "$R2_ENDPOINT" --only-show-errors
