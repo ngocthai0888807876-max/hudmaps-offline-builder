@@ -27,7 +27,7 @@ env:
   PLANETILER_URL: https://github.com/onthegomap/planetiler/releases/latest/download/planetiler.jar
   VALHALLA_IMAGE: ghcr.io/valhalla/valhalla-scripted:latest
   BASE_URL: https://hudmaps-core.hudvietnam.workers.dev/api/world
-  LIMIT_BYTES: "10200547328"   # 9,5 GB
+  LIMIT_BYTES: "21474836480"   # 20 GB (anh duyet tra phi R2 phan vuot 10 GB, 24/12/2026)
   W: /mnt/work
   AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
   AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
