@@ -8,8 +8,8 @@ from collections import defaultdict
 from pathlib import Path
 
 from shapely import wkb as shp_wkb
-from shapely.geometry import shape, mapping, box, Point
-from shapely.ops import unary_union, transform
+from shapely.geometry import shape, mapping, box, Point, LineString, Polygon
+from shapely.ops import unary_union, transform, linemerge
 from shapely.prepared import prep
 try:
     from shapely.validation import make_valid
@@ -90,6 +90,63 @@ def cmd_boundaries(a):
                 found[lvl].append((tags, g))
 
     H().apply_file(a.pbf, locations=True, idx='flex_mem')
+
+    # Tinh co ma ISO nhung osmium khong dung duoc vung (ranh gioi bi cat o mep ban trich, vd. Hai Nam, Phuc Kien, Tay Tang):
+    # ghep lai tu cac duong ranh gioi cua quan he, dau nao ho thi noi thang lai.
+    have_iso = {(t.get('ISO3166-2') or '').upper() for lv in levels for t, g in found.get(lv, [])}
+    rels = {}
+
+    class R(osmium.SimpleHandler):
+        def relation(self, r):
+            t = r.tags
+            if t.get('boundary') != 'administrative' or t.get('admin_level', '') not in levels:
+                return
+            iso2 = (t.get('ISO3166-2') or '').upper()
+            if not iso2.startswith(iso + '-') or iso2 in have_iso:
+                return
+            ways = [m.ref for m in r.members if m.type == 'w' and m.role in ('outer', '')]
+            if ways:
+                tags = {k: t.get(k) for k in ('name', 'name:en', 'int_name', 'name:vi', 'ISO3166-2', 'admin_level') if t.get(k)}
+                rels[r.id] = (tags, ways)
+
+    R().apply_file(a.pbf)
+    if rels:
+        need = {w for _, ws in rels.values() for w in ws}
+        coords = {}
+
+        class W(osmium.SimpleHandler):
+            def way(self, w):
+                if w.id in need:
+                    try:
+                        coords[w.id] = [(n.lon, n.lat) for n in w.nodes]
+                    except Exception:
+                        pass
+
+        W().apply_file(a.pbf, locations=True, idx='flex_mem')
+        for tags, ws in rels.values():
+            lines = [LineString(coords[w]) for w in ws if w in coords and len(coords[w]) >= 2]
+            if not lines:
+                continue
+            merged = linemerge(lines)
+            parts = list(merged.geoms) if hasattr(merged, 'geoms') else [merged]
+            polys = []
+            for ln in parts:
+                c = list(ln.coords)
+                if len(c) < 3:
+                    continue
+                if c[0] != c[-1]:
+                    c = c + [c[0]]
+                pg = make_valid(Polygon(c))
+                if not pg.is_empty and pg.area > 0:
+                    polys.append(pg)
+            if not polys:
+                continue
+            g = unary_union(polys)
+            g = unary_union([x for x in getattr(g, 'geoms', [g]) if x.geom_type in ('Polygon', 'MultiPolygon')])
+            if g.is_empty:
+                continue
+            found[tags.get('admin_level')].append((dict(tags, _rebuilt='1'), g))
+            print(f"Ghep lai ranh gioi {tags.get('ISO3166-2')} {tags.get('name:en') or tags.get('name')} tu {len(lines)}/{len(ws)} duong")
     if not countries:
         # Ranh gioi quoc gia khong day du trong ban trich (vd. Philippines, ranh gioi tren bien) -> ghep tu cac tinh co ma ISO cua nuoc
         countries = [g for lv in levels for tags, g in found.get(lv, []) if (tags.get('ISO3166-2') or '').upper().startswith(iso + '-')]
@@ -105,9 +162,14 @@ def cmd_boundaries(a):
             iso2 = (tags.get('ISO3166-2') or '').upper()
             if iso2 and not iso2.startswith(iso + '-'):
                 continue
-            if not cprep.contains(g.representative_point()):
+            if not tags.get('_rebuilt') and not cprep.contains(g.representative_point()):
                 continue
             items.append((tags, g.intersection(country) if a.clip else g))
+        # Bo manh vun (doan ranh gioi lien tinh, vung dat nho le khong co ma ISO): khi phan lon cac tinh co ma ISO thi chi giu tinh co ma.
+        n_iso = sum(1 for t, g in items if t.get('ISO3166-2'))
+        if items and n_iso >= 0.8 * len([1 for t, g in items if g.area >= 0.01]):
+            items = [(t, g) for t, g in items if t.get('ISO3166-2')]
+        items = [(t, g) for t, g in items if g.area >= 0.0005 or len(items) <= 3]
         if 2 <= len(items) <= 150:
             chosen, chosen_lvl = items, lvl
             break
