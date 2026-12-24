@@ -159,6 +159,7 @@ def cmd_boundaries(a):
     minx, miny, maxx, maxy = country.bounds
     (out / 'provinces.json').write_text(json.dumps({
         'cc': a.cc.lower(), 'iso': iso, 'name': a.country_name, 'level': chosen_lvl,
+        'exclude': [list(b.bounds) for b in excl],
         'bbox': [round(minx, 4), round(miny, 4), round(maxx, 4), round(maxy, 4)],
         'provinces': provinces}, ensure_ascii=False), encoding='utf-8')
     print(f'{iso}: {len(provinces)} goi (admin_level {chosen_lvl})')
@@ -191,12 +192,54 @@ def src_query(src):
     return ("SELECT tile_column,tile_row,tile_data FROM tiles WHERE zoom_level=? AND tile_column BETWEEN ? AND ? AND tile_row BETWEEN ? AND ?")
 
 
+def excl_union(info):
+    bs = [box(*b) for b in (info.get('exclude') or []) if len(b) == 4]
+    return unary_union(bs) if bs else None
+
+
+def strip_excluded(blob, x, y, z, excl):
+    # Bỏ mọi đối tượng (tên, đảo, đường, ranh giới...) nằm trong vùng Hoàng Sa / Trường Sa; chỉ giữ lớp nước biển.
+    import mapbox_vector_tile
+    raw = bytes(blob)
+    gz = raw[:2] == b'\x1f\x8b'
+    data = gzip.decompress(raw) if gz else raw
+    tile = mapbox_vector_tile.decode(data)
+    n = 1 << z
+    layers = []
+    changed = False
+    for name, obj in tile.items():
+        ext = int(obj.get('extent') or 4096)
+
+        def to_tile(lon, lat):
+            px = (lon_to_x(lon, z) - x) * ext
+            py = (1 - (lat_to_y(lat, z) - y)) * ext   # trục y hướng lên như khi giải mã
+            return px, py
+        minx, miny, maxx, maxy = excl.bounds
+        ex = transform(lambda lo, la, zz=None: to_tile(lo, la), excl)
+        keep = []
+        for f in obj.get('features', []):
+            if name != 'water':
+                try:
+                    if shape(f['geometry']).intersects(ex):
+                        changed = True
+                        continue
+                except Exception:
+                    pass
+            keep.append({'geometry': f['geometry'], 'properties': f.get('properties') or {}, 'id': f.get('id')})
+        layers.append({'name': name, 'features': keep, 'extent': ext})
+    if not changed:
+        return blob
+    out = mapbox_vector_tile.encode(layers, default_options={'extents': layers[0]['extent'] if layers else 4096})
+    return gzip.compress(out) if gz else out
+
+
 def cmd_split_map(a):
     info, provs = load_provinces(a.provinces)
     src = sqlite3.connect(f'file:{Path(a.source).as_posix()}?mode=ro', uri=True)
     meta = dict(src.execute('SELECT name,value FROM metadata'))
     zmin, zmax = int(meta.get('minzoom', 0)), int(meta.get('maxzoom', 14))
     q = src_query(src)
+    excl = excl_union(info)
     for p, g, gp in provs:
         dst = Path(a.output) / p['slug'] / 'map.mbtiles'
         tmp = dst.with_suffix('.partial')
@@ -218,7 +261,10 @@ def cmd_split_map(a):
             y0 = max(0, int(lat_to_y(maxy, z)) - 1); y1 = min(n - 1, int(lat_to_y(miny, z)) + 1)
             batch = []
             for x, tms, blob in src.execute(q, (z, x0, x1, n - 1 - y1, n - 1 - y0)):
-                if z <= 5 or gp.intersects(tile_box(x, n - 1 - tms, z)):
+                tb = tile_box(x, n - 1 - tms, z)
+                if z <= 5 or gp.intersects(tb):
+                    if excl is not None and excl.intersects(tb):
+                        blob = strip_excluded(blob, x, n - 1 - tms, z, excl)
                     batch.append((z, x, tms, blob))
                     if len(batch) >= 2000:
                         out.executemany('INSERT OR IGNORE INTO tiles VALUES (?,?,?,?)', batch); total += len(batch); batch = []
@@ -377,6 +423,9 @@ def cmd_split_routing(a):
     for f in files:
         rel = f.relative_to(root).as_posix()
         level, b = gph_box(rel)
+        ex_r = excl_union(info)
+        if ex_r is not None and ex_r.contains(b):
+            continue  # o do thi nam tron trong vung Hoang Sa / Truong Sa: bo
         if level < 2:
             core.append((f, rel)); continue
         for p, g, gp in provs:
