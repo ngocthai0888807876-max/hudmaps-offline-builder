@@ -91,6 +91,10 @@ def cmd_boundaries(a):
 
     H().apply_file(a.pbf, locations=True, idx='flex_mem')
     if not countries:
+        # Ranh gioi quoc gia khong day du trong ban trich (vd. Philippines, ranh gioi tren bien) -> ghep tu cac tinh co ma ISO cua nuoc
+        countries = [g for lv in levels for tags, g in found.get(lv, []) if (tags.get('ISO3166-2') or '').upper().startswith(iso + '-')]
+        print(f'Khong co ranh gioi quoc gia day du -> ghep tu {len(countries)} vung co ma ISO {iso}')
+    if not countries:
         sys.exit(f'Khong tim thay ranh gioi quoc gia {iso} trong {a.pbf}')
     country = unary_union(countries)
     cprep = prep(country.buffer(0.02))
