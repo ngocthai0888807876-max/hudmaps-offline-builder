@@ -1,0 +1,21 @@
+# Xem dung luong tung bucket R2 (chi in tong so, khong in ten file).
+name: Xem dung luong R2
+on:
+  workflow_dispatch:
+jobs:
+  size:
+    runs-on: ubuntu-latest
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+    steps:
+      - name: Dung luong
+        run: |
+          for b in $(aws s3 ls --endpoint-url "$R2_ENDPOINT" | awk '{print $3}'); do
+            echo "== $b"
+            aws s3 ls "s3://$b" --recursive --summarize --endpoint-url "$R2_ENDPOINT" | tail -2
+          done
+          echo "== hudmaps-chat-images theo thu muc cap 1"
+          aws s3 ls "s3://hudmaps-chat-images" --recursive --endpoint-url "$R2_ENDPOINT" | awk '{split($4,a,"/"); n[a[1]]++; s[a[1]]+=$3} END {for (k in n) print k, n[k], "file", int(s[k]/1048576), "MB"}'
