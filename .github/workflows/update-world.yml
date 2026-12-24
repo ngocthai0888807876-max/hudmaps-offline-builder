@@ -140,7 +140,7 @@ jobs:
       - name: Kiem tra dung luong R2 roi upload
         if: steps.go.outputs.run == 'true'
         run: |
-          set -euo pipefail
+          set -eu  # khong dung pipefail: "aws s3 ls" thu muc chua co tra loi 1
           aws configure set default.s3.multipart_threshold 4GB
           python tools/world_build.py meta --provinces "$W/prov" --output "$W/out" --base "$BASE_URL" --built-at "$(date -u +%FT%TZ)"
           new=$(find "$W/out" -type f \( -name '*.mbtiles' -o -name '*.sqlite' -o -name '*.zip' -o -name 'meta.json' \) -printf '%s\n' | awk '{s+=$1} END {print s+0}')
