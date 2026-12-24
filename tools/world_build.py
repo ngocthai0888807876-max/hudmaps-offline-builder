@@ -167,8 +167,8 @@ def cmd_boundaries(a):
             items.append((tags, g.intersection(country) if a.clip else g))
         # Bo manh vun (doan ranh gioi lien tinh, vung dat nho le khong co ma ISO): khi phan lon cac tinh co ma ISO thi chi giu tinh co ma.
         n_iso = sum(1 for t, g in items if t.get('ISO3166-2'))
-        if items and n_iso >= 0.8 * len([1 for t, g in items if g.area >= 0.01]):
-            items = [(t, g) for t, g in items if t.get('ISO3166-2')]
+        if items and n_iso >= 0.5 * len([1 for t, g in items if g.area >= 0.05]):
+            items = [(t, g) for t, g in items if t.get('ISO3166-2') or g.area >= 0.05]
         items = [(t, g) for t, g in items if g.area >= 0.0005 or len(items) <= 3]
         if 2 <= len(items) <= 150:
             chosen, chosen_lvl = items, lvl
