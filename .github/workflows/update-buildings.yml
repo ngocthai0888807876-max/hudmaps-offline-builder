@@ -3,7 +3,8 @@ name: Cap nhat toa nha online
 # Chi upload khi file dung ra hop le; loi thi R2 giu ban cu.
 on:
   schedule:
-    - cron: 0 0 1 1,4,7,10 *
+    - cron: 0 1 1 1,4,7,10 *
+      timezone: Asia/Ho_Chi_Minh
   workflow_dispatch:
 permissions:
   contents: read
