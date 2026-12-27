@@ -4,7 +4,8 @@ name: Cap nhat du lieu bien bao OSM
 # nen app van co canh bao bien bao ma khong phu thuoc Overpass.
 on:
   schedule:
-    - cron: 0 3 2 * *
+    - cron: 0 2 2 * *
+      timezone: Asia/Ho_Chi_Minh
   workflow_dispatch:
 permissions:
   contents: read
