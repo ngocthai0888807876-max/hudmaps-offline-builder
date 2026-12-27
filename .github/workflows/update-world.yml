@@ -7,7 +7,8 @@ name: Cap nhat ban do offline nuoc ngoai
 
 on:
   schedule:
-    - cron: "0 4 3 1,4,7,10 *"
+    - cron: 0 2 3 1,4,7,10 *
+      timezone: Asia/Ho_Chi_Minh
   workflow_dispatch:
     inputs:
       only:
