@@ -5,7 +5,8 @@ name: Cap nhat ban do offline
 
 on:
   schedule:
-    - cron: 0 1 1 1,4,7,10 *
+    - cron: 0 2 1 1,4,7,10 *
+      timezone: Asia/Ho_Chi_Minh
   workflow_dispatch:
     inputs:
       force:
